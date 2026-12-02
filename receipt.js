@@ -167,7 +167,9 @@
       ? orderIds(r).map(id => `<a class="rcp-order" href="${orderLinkBase}${encodeURIComponent(id)}" target="_blank" rel="noopener">№ ${esc(id)}</a>`).join(" ")
       // «можливо» — збіг оголошеної вартості з сумою закупівлі (ttn_guess), не підтверджений зв'язок
       : r.guess_ids && r.guess_ids.length
-        ? `<span class="rcp-guess" title="Можливо: оголошена вартість ${r.guess_method === "exact" ? "дорівнює" : "близька до"} суми закупівлі в ${esc(r.guess_supplier)}">можливо ${
+        ? `<span class="rcp-guess" title="${r.guess_method === "note"
+            ? `Можливо: код ручки з примітки на накладній є лише в одному замовленні до «Запаковано» (${esc(r.guess_supplier)})`
+            : `Можливо: оголошена вартість ${r.guess_method === "exact" ? "дорівнює" : "близька до"} суми закупівлі в ${esc(r.guess_supplier)}`}">можливо ${
             r.guess_ids.map(id => `<a class="rcp-order" href="${orderLinkBase}${encodeURIComponent(id)}" target="_blank" rel="noopener">№ ${esc(id)}</a>`).join(" ")}</span>`
         : (r.alias_kind === "category" ? `<span class="rcp-cat">${esc(r.alias_name)}</span>` : "");
     const total = r.seats_total || 1;
