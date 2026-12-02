@@ -352,15 +352,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const missing = [...stockMap.keys()].filter(k => !skuPhotos.has(k));
     if (!missing.length) return false;
     try {
-      const lists = await Promise.all(["to_buy", "ordered"].map(async (st) => {
-        const resp = await fetch(`${dataUrl}?status=${encodeURIComponent(st)}`, { cache: "no-store" });
-        if (!resp.ok) return [];
-        const text = await resp.text();
-        if (!text || !text.trim()) return [];
-        const parsed = JSON.parse(text);
-        return Array.isArray(parsed) ? parsed : [];
-      }));
-      return rememberSkuPhotos([].concat(...lists));
+      // to_buy + ordered одним запитом (status=active = все, крім received)
+      const resp = await fetch(`${dataUrl}?status=active`, { cache: "no-store" });
+      if (!resp.ok) return false;
+      const text = await resp.text();
+      const parsed = text && text.trim() ? JSON.parse(text) : [];
+      return rememberSkuPhotos(Array.isArray(parsed) ? parsed : []);
     } catch (e) {
       console.warn("Не вдалося підтягнути фото до залишків", e);
       return false;
@@ -1440,6 +1437,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // Стан завантаження — щоб автооновлення не накладалось на ручне
   let isLoading = false;
   let lastLoadedAt = 0;
+  // Склад змінюється рідко — у тихому автооновленні не смикаємо його щохвилини
+  const STOCK_REFRESH_MS = 5 * 60 * 1000;
+  let lastStockAt = 0;
   let loadSeq = 0; // номер запиту: відповідь від застарілого не малюємо
 
   // silent: перечитуємо дані без спінера, не блимаючи вже показаною таблицею
@@ -1457,10 +1457,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     try {
       const statusParam = currentView === "ordered" ? "ordered" : "to_buy";
-      const otherParam = currentView === "ordered" ? "to_buy" : "ordered";
-      // Залишки тягнемо паралельно (лише для PNG druk), щоб бейджі були готові до рендеру
-      const stockPromise = currentBrand === "png_druk" ? loadStock() : Promise.resolve(stockMap.clear());
-      const resp = await fetch(`${dataUrl}?status=${encodeURIComponent(statusParam)}`);
+      // Залишки тягнемо паралельно (лише для PNG druk), щоб бейджі були готові до рендеру.
+      // Тихе автооновлення перечитує склад не частіше, ніж раз на STOCK_REFRESH_MS.
+      const stockDue = !silent || Date.now() - lastStockAt >= STOCK_REFRESH_MS;
+      const stockPromise = currentBrand !== "png_druk"
+        ? Promise.resolve(stockMap.clear())
+        : (stockDue ? loadStock().then(() => { lastStockAt = Date.now(); }) : Promise.resolve());
+      // Обидві вкладки (to_buy + ordered) — ОДНИМ запитом: status=active = все, крім received.
+      // Друга вкладка потрібна для розподілу складу.
+      const resp = await fetch(`${dataUrl}?status=active`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const rawText = await resp.text();
       if (seq !== loadSeq) return; // поки чекали, стартував новіший запит
@@ -1480,17 +1485,13 @@ document.addEventListener("DOMContentLoaded", () => {
         (r.SKU || r.ProductName) &&
         allowed.has(r.company_tag) &&
         !(r.procurement_status === "to_buy" && CLOSED_CRM_GROUPS.has(Number(r.order_status_group)));
+      let otherRows = [];
       if (Array.isArray(rows)) {
-        rows = rows.filter(keepRow);
-        rememberSkuPhotos(rows);
+        const active = rows.filter(keepRow);
+        rememberSkuPhotos(active);
+        rows = active.filter(r => r.procurement_status === statusParam);
+        otherRows = active.filter(r => r.procurement_status !== statusParam);
       }
-      // Друга вкладка потрібна лише для розподілу складу — падіння запиту не критичне
-      const otherRows = await fetch(`${dataUrl}?status=${encodeURIComponent(otherParam)}`)
-        .then(r => (r.ok ? r.json() : []))
-        .then(list => (Array.isArray(list) ? list.filter(keepRow) : []))
-        .catch(() => []);
-      if (seq !== loadSeq) return;
-      rememberSkuPhotos(otherRows);
       allBrandRows = [...(Array.isArray(rows) ? rows : []), ...otherRows];
       if (!Array.isArray(rows) || rows.length === 0) {
         const msg = currentView === "ordered"
